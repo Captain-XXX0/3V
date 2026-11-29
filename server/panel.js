@@ -1,0 +1,71 @@
+// التحويل بين شكل القائمة المحلية وشكل قاعدة الموقع + الإعدادات الافتراضية
+'use strict';
+const { HUBS, cleanServers, uid } = require('./util');
+function guessHub(w) {
+  if (HUBS.includes(w.hub)) return w.hub;
+  if (w.category === 'أنمي') return 'anime';
+  if (w.category === 'كرتون') return 'cartoon';
+  const lang = String(w.language || '').toLowerCase();
+  if (lang.startsWith('ar') || lang.includes('عرب')) return 'arabic';
+  return /[\u0600-\u06FF]/.test(w.title || '') ? 'arabic' : 'eng';
+}
+const categoryOf = (hub, typ) => hub === 'anime' ? 'أنمي' : hub === 'cartoon' ? 'كرتون' : typ === 'movie' ? 'فيلم' : 'مسلسل';
+function localCast(w) {
+  if (Array.isArray(w.cast) && w.cast.length)
+    return w.cast.filter(c => c && typeof c === 'object' && String(c.name ?? '').trim())
+      .map(c => ({ name: String(c.name).trim(), role: c.role || 'Main', img: c.img || '' }));
+  const acts = Array.isArray(w.actors) ? w.actors : [];
+  return acts.filter(a => String(a).trim()).map(a => ({ name: String(a).trim(), role: 'Main', img: '' }));
+}
+function toPanel(w) {
+  const seasons = (w.seasons || []).map(s => ({
+    number: s.number,
+    episodes: (s.episodes || []).map(e => {
+      let servers = [];
+      for (const sv of e.servers || []) {
+        if (sv && typeof sv === 'object') { if (sv.enabled !== false && String(sv.url || '').trim()) servers.push({ name: sv.name || '', url: sv.url }); }
+        else if (typeof sv === 'string' && sv.trim()) servers.push({ name: '', url: sv });
+      }
+      if (!servers.length && String(e.link || '').trim()) servers = [{ name: '', url: e.link }];
+      return { number: e.number, customTitle: e.title || '', servers };
+    }),
+  }));
+  return { id: String(w.sid || ''), hub: guessHub(w), type: w.type === 'movie' ? 'movie' : 'series', title: w.title || '', alt_title: w.alt_title || '',
+    poster: w.poster || '', backdrop: w.backdrop || '', year: w.year || '', rating: w.rating || '', studio: w.studio || '', genres: w.genres || '',
+    classification: w.classification || '', overview: w.overview || '', duration: w.duration || '', download: w.download || '', cast: localCast(w), seasons };
+}
+function newEpisode(n, title = '', servers = null) {
+  const sv = servers ? cleanServers(servers) : [];
+  return { number: n, title, link: sv.length ? sv[0].url : '', servers: sv };
+}
+function localFromFields(f, seasons = null) {
+  const typ = f.type === 'movie' ? 'movie' : 'series';
+  const hub = HUBS.includes(f.hub) ? f.hub : 'eng';
+  if (!seasons || !seasons.length) seasons = [{ number: 1, episodes: [newEpisode(1)] }];
+  const cast = Array.isArray(f.cast) ? f.cast : [];
+  return { id: uid(), title: f.title || '', type: typ, category: f.category || categoryOf(hub, typ), hub, year: String(f.year ?? ''),
+    release_date: String(f.year ?? ''), actors: cast.map(c => c.name).filter(Boolean), cast, overview: f.overview || '', poster: f.poster || '',
+    backdrop: f.backdrop || '', rating: String(f.rating ?? ''), language: f.language || '', trailer: '', link_status: '', done: false,
+    alt_title: f.alt_title || '', studio: f.studio || '', genres: f.genres || '', classification: f.classification || '', duration: f.duration || '',
+    download: f.download || '', seasons };
+}
+function fromPanel(pw) {
+  const seasons = (pw.seasons || []).map(s => {
+    const eps = [];
+    for (const e of s.episodes || []) eps.push(newEpisode(+e.number || eps.length + 1, pw.type === 'movie' ? '' : (e.title || ''), e.servers));
+    return { number: s.number || 1, episodes: eps };
+  });
+  const w = localFromFields(pw, seasons);
+  w.sid = pw.id || '';
+  return w;
+}
+
+// ====================================================================== قاعدة بيانات الموقع (MySQL)
+const defaultCfg = () => ({ tmdb_key: '', google_key: '', google_cx: '', 
+  db_host: process.env.DB_HOST || '127.0.0.1', db_port: process.env.DB_PORT || '3306', db_user: process.env.DB_USER || 'root',
+  db_password: process.env.DB_PASSWORD || '', db_name: process.env.DB_NAME || 'vibehub', db_ssl: process.env.DB_SSL === 'true', db_ca: process.env.DB_CA || '',
+  brand: 'V+HUB', accent: '#6d7bff', accent2: '#22d3ee', anim: true, density: '190',
+  src_engine: 'auto', src_base: 'https://topcinemaa.vip', src_fast: true, src_workers: '12', src_ua: '', sources: '', src_active: '' });
+const BOOLS = new Set(['db_ssl', 'anim', 'src_fast']);
+
+module.exports = { guessHub, categoryOf, localCast, toPanel, newEpisode, localFromFields, fromPanel, defaultCfg, BOOLS };
